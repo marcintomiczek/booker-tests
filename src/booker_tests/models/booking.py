@@ -1,10 +1,13 @@
 from datetime import date
-from typing import TypedDict
 
 from pydantic import BaseModel
 
 
-class BookingDates(TypedDict, total=True):
+class BookingSummary(BaseModel):
+    bookingid: int
+
+
+class BookingDates(BaseModel):
     checkin: date
     checkout: date
 
