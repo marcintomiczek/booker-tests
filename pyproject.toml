@@ -17,7 +17,6 @@ dependencies = [
     "pytest-asyncio>=1.5.0",
     "pytest-html>=4.2.0",
     "python-dotenv>=1.2.4",
-    "requests>=2.34.2",
 ]
 
 [project.scripts]
@@ -30,6 +29,8 @@ build-backend = "uv_build"
 [tool.pytest.ini_options]
 log_format = "%(asctime)s.%(msecs)03d' %(name)s:  %(levelname)s %(message)s"
 log_date_format = "%H:%M:%S"
+log_cli = true
+log_cli_level = "INFO"
 addopts = "--html=test_reports/index.html --alluredir=allure-results --log-level=DEBUG --show-capture=stdout"
 asyncio_default_fixture_loop_scope = "session"
 generate_report_on_test = true

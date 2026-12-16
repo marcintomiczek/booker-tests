@@ -32,10 +32,14 @@ class BookingApi:
     def get_booking(self, id_):
         return self.client.get(f"/booking/{id_}")
 
-    def create_booking(self, data): ...
+    def create_booking(self, data):
+        return self.client.post("/booking", json=self._serialize(data))
 
-    def update_booking(self, id_, data): ...
+    def update_booking(self, id_, data):
+        return self.client.put(f"/booking/{id_}", json=self._serialize(data))
 
-    def partial_update_booking(self, id_, data): ...
+    def partial_update_booking(self, id_, data):
+        return self.client.patch(f"/booking/{id_}", json=self._serialize(data))
 
-    def delete_booking(self, id_): ...
+    def delete_booking(self, id_):
+        return self.client.delete(f"/booking/{id_}")

@@ -1,7 +1,6 @@
 from datetime import timedelta
 from http import HTTPStatus
 
-import requests
 from faker import Faker
 from pydantic import TypeAdapter
 
@@ -54,48 +53,37 @@ def test_get_bookings_for_name(booking_factory, booking_api):
     ]
 
 
-def test_alter_booking_no_access(booking_factory):
-    headers = {"Content-Type": "application/json"}
+def test_alter_booking_no_access(booking_factory, booking_api):
     booking = create_booking_data()
     booking_id = booking_factory(booking)
 
     # PUT
     new_booking = create_booking_data()
-    response = requests.put(
-        f"{ENDPOINT_URL}/{booking_id}",
-        json=new_booking.model_dump(mode="json"),
-        headers=headers,
-    )
+    response = booking_api.update_booking(booking_id, new_booking)
     assert response.status_code == HTTPStatus.FORBIDDEN
 
     # PATCH
-    response = requests.put(
-        f"{ENDPOINT_URL}/{booking_id}",
-        json={"additionalneeds": ""},
-        headers=headers,
-    )
+    # TODO use BookingPatch
+    response = booking_api.partial_update_booking(booking_id, {"additionalneeds": ""})
     assert response.status_code == HTTPStatus.FORBIDDEN
 
     # DELETE
-    response = requests.delete(f"{ENDPOINT_URL}/{booking_id}", headers=headers)
+    response = booking_api.delete_booking(booking_id)
     assert response.status_code == HTTPStatus.FORBIDDEN
 
 
-def test_booking_full_cycle(auth_token, booking_factory):
-    headers_no_auth = {"Content-Type": "application/json"}
-    headers = {"Content-Type": "application/json", "Cookie": f"token={auth_token}"}
-
+def test_booking_full_cycle(auth_token, booking_factory, booking_api_auth):
     booking = create_booking_data()
     booking_id = booking_factory(booking)
-    response = requests.get(f"{ENDPOINT_URL}/{booking_id}", headers=headers_no_auth)
+    response = booking_api_auth.get_booking(booking_id)
     assert response.status_code == HTTPStatus.OK
 
     returned_booking = Booking.model_validate(response.json())
     assert returned_booking == booking
 
-    response = requests.delete(f"{ENDPOINT_URL}/{booking_id}", headers=headers)
+    response = booking_api_auth.delete_booking(booking_id)
     # TODO should be status OK
     assert response.status_code == HTTPStatus.CREATED
 
-    response = requests.get(f"{ENDPOINT_URL}/{booking_id}", headers=headers_no_auth)
+    response = booking_api_auth.get_booking(booking_id)
     assert response.status_code == HTTPStatus.NOT_FOUND

@@ -1,7 +1,7 @@
 from http import HTTPStatus
 
+import httpx2
 import pytest
-import requests
 
 from booker_tests.api import BookingApi
 from booker_tests.models.settings import settings
@@ -16,9 +16,16 @@ def booking_api():
     api.close()
 
 
+@pytest.fixture
+def booking_api_auth(auth_token):
+    api = BookingApi(token=auth_token)
+    yield api
+    api.close()
+
+
 @pytest.fixture(scope="session", autouse=True)
 def healthcheck():
-    response = requests.get(f"{BASE_URL}/ping")
+    response = httpx2.get(f"{BASE_URL}/ping")
     # TODO this is wrong response, should return 200
     assert response.status_code == HTTPStatus.CREATED
 
@@ -27,18 +34,16 @@ def healthcheck():
 def auth_token():
     headers = {"Content-Type": "application/json"}
     data = {"username": settings.username, "password": settings.password}
-    response = requests.post(f"{BASE_URL}/auth", headers=headers, json=data)
+    response = httpx2.post(f"{BASE_URL}/auth", headers=headers, json=data)
     return response.json()["token"]
 
 
 @pytest.fixture
-def booking_factory(auth_token):
+def booking_factory(booking_api_auth):
     created_bookings = []
-    endpoint = f"{BASE_URL}/booking"
-    headers = {"Content-Type": "application/json", "Cookie": f"token={auth_token}"}
 
     def _create(booking):
-        response = requests.post(endpoint, json=booking.model_dump(mode="json"), headers=headers)
+        response = booking_api_auth.create_booking(booking)
         # TODO should be status 201
         assert response.status_code == HTTPStatus.OK
         booking_id = response.json()["bookingid"]
@@ -48,4 +53,5 @@ def booking_factory(auth_token):
     yield _create
 
     for id_ in created_bookings:
-        requests.delete(f"{endpoint}/{id_}", headers=headers)
+        # Ignore response (can be already deleted - error status 405)
+        booking_api_auth.delete_booking(id_)
