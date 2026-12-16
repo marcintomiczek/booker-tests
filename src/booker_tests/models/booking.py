@@ -19,3 +19,22 @@ class Booking(BaseModel):
     depositpaid: bool
     bookingdates: BookingDates
     additionalneeds: str | None = None
+
+
+class BookingDatesPatch(BaseModel):
+    checkin: date | None = None
+    checkout: date | None = None
+
+
+class BookingPatch(BaseModel):
+    firstname: str | None = None
+    lastname: str | None = None
+    totalprice: float | None = None
+    depositpaid: bool | None = None
+    bookingdates: BookingDatesPatch | None = None
+    additionalneeds: str | None = None
+
+
+class BookingCreateResponse(BaseModel):
+    bookingid: int
+    booking: Booking
