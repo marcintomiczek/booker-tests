@@ -5,6 +5,9 @@ build/
 dist/
 wheels/
 *.egg-info
+test_reports/
+allure-results/
+.env
 
 # Virtual environments
 .venv
