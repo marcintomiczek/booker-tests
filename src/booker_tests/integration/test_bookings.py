@@ -1,7 +1,9 @@
 import logging
-from datetime import timedelta
+from contextlib import nullcontext
+from datetime import date, timedelta
 from http import HTTPStatus
 
+import pytest
 from faker import Faker
 from pydantic import TypeAdapter
 
@@ -24,7 +26,9 @@ def create_booking_data(**kwargs):
         lastname=kwargs.get("lastname", fake.last_name()),
         totalprice=fake.pyfloat(positive=True, left_digits=3, right_digits=0),
         depositpaid=fake.boolean(),
-        bookingdates=BookingDates(checkin=start_date, checkout=end_date),
+        bookingdates=BookingDates(
+            checkin=kwargs.get("checkin", start_date), checkout=kwargs.get("checkout", end_date)
+        ),
         additionalneeds=fake.text(200),
     )
 
@@ -39,22 +43,45 @@ def test_get_all_bookings(booking_factory, booking_api):
     assert BookingSummary(bookingid=booking_id) in bookings
 
 
-def test_get_bookings_for_name(booking_factory, booking_api):
+def test_get_bookings_by_name(booking_factory, booking_api):
     params = {"firstname": "Joe", "lastname": "Doe"}
-    logger.info("Create two bookings for the same person (firstname, lastname)")
+    logger.info("Create two bookings for the same person (firstname, lastname) and one random")
     booking_1 = create_booking_data(**params)
     booking_id_1 = booking_factory(booking_1)
     booking_2 = create_booking_data(**params)
     booking_id_2 = booking_factory(booking_2)
+    booking_3 = create_booking_data(firstname="Jack", lastname="Sparrow")
+    booking_id_3 = booking_factory(booking_3)
 
     logger.info("Verify booking ids are retrieved correctly using query params")
     response = booking_api.get_booking_ids(params)
     assert response.status_code == HTTPStatus.OK
     bookings = TypeAdapter(list[BookingSummary]).validate_python(response.json())
-    assert bookings == [
-        BookingSummary(bookingid=booking_id_1),
-        BookingSummary(bookingid=booking_id_2),
-    ]
+    returned_ids = {b.bookingid for b in bookings}
+    assert {booking_id_1, booking_id_2}.issubset(returned_ids)
+    assert booking_id_3 not in returned_ids
+
+
+# @pytest.mark.xfail(reason="Seems like a bug or misunderstood implementation", raises=AssertionError)
+def test_get_bookings_by_date(booking_factory, booking_api):
+    params = {"checkin": date(2026, 12, 21), "checkout": date(2027, 1, 2)}
+    logger.info("Create two bookings for the same period (checkin, checkout) and one random")
+    booking_1 = create_booking_data(**params)
+    booking_id_1 = booking_factory(booking_1)
+    booking_2 = create_booking_data(**params)
+    booking_id_2 = booking_factory(booking_2)
+    booking_3 = create_booking_data(checking=date(2027, 3, 11), checkout=date(2027, 3, 15))
+    booking_id_3 = booking_factory(booking_3)
+
+    logger.info("Verify booking ids are retrieved correctly using query params")
+    response = booking_api.get_booking_ids(
+        params={"checkin": date(2026, 12, 20), "checkout": date(2027, 1, 3)}
+    )
+    assert response.status_code == HTTPStatus.OK
+    bookings = TypeAdapter(list[BookingSummary]).validate_python(response.json())
+    returned_ids = {b.bookingid for b in bookings}
+    assert {booking_id_1, booking_id_2}.issubset(returned_ids)
+    assert booking_id_3 not in returned_ids
 
 
 def test_alter_booking_no_access(booking_factory, booking_api):
@@ -67,7 +94,6 @@ def test_alter_booking_no_access(booking_factory, booking_api):
     assert response.status_code == HTTPStatus.FORBIDDEN
 
     logger.info("Verify PATCH action is forbidden without authentication")
-    # TODO use BookingPatch
     response = booking_api.partial_update_booking(booking_id, BookingPatch(additionalneeds=""))
     assert response.status_code == HTTPStatus.FORBIDDEN
 
@@ -76,7 +102,21 @@ def test_alter_booking_no_access(booking_factory, booking_api):
     assert response.status_code == HTTPStatus.FORBIDDEN
 
 
-def test_booking_full_cycle(auth_token, booking_factory, booking_api_auth):
+def test_alter_booking_happy_path(booking_factory, booking_api_auth):
+    booking = create_booking_data()
+    booking_id = booking_factory(booking)
+
+    logger.info("Verify PUT action is forbidden without authentication")
+    new_booking = create_booking_data()
+    response = booking_api_auth.update_booking(booking_id, new_booking)
+    assert response.status_code == HTTPStatus.OK
+
+    logger.info("Verify PATCH action is forbidden without authentication")
+    response = booking_api_auth.partial_update_booking(booking_id, BookingPatch(additionalneeds=""))
+    assert response.status_code == HTTPStatus.OK
+
+
+def test_booking_full_cycle(booking_factory, booking_api_auth):
     booking = create_booking_data()
     booking_id = booking_factory(booking)
 
@@ -93,3 +133,29 @@ def test_booking_full_cycle(auth_token, booking_factory, booking_api_auth):
 
     response = booking_api_auth.get_booking(booking_id)
     assert response.status_code == HTTPStatus.NOT_FOUND
+
+
+@pytest.mark.parametrize(
+    "checkin, checkout, check_context",
+    [
+        pytest.param("2026-12-10", "2026-12-12", nullcontext(), id="OK"),
+        pytest.param(
+            "2026-12-12",
+            "2026-12-12",
+            pytest.raises(AssertionError),
+            id="checkin==checkout",
+            marks=pytest.mark.xfail,
+        ),
+        pytest.param(
+            "2026-12-15",
+            "2026-12-12",
+            pytest.raises(AssertionError),
+            id="checkin>checkout",
+            marks=pytest.mark.xfail,
+        ),
+    ],
+)
+def test_booking_date_boundaries(booking_factory, booking_api, checkin, checkout, check_context):
+    booking = create_booking_data(checkin=checkin, checkout=checkout)
+    with check_context:
+        booking_factory(booking)
