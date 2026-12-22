@@ -1,71 +1,78 @@
 import logging
-from datetime import date, timedelta
 
 import pytest
-from faker import Faker
 from playwright.sync_api import Page, expect
+
+from booker_tests.models.settings import ui_settings
+from booker_tests.ui import make_guest, make_inquiry, make_stay_dates
+from booker_tests.ui.pages import AdminPage, HomePage, ReservationPage
 
 logger = logging.getLogger(__name__)
 
 
-def create_inquiry_data():
-    fake = Faker()
-    return fake.first_name(), fake.last_name(), fake.email(), "123456789012"
+@pytest.fixture
+def home_page(page: Page) -> HomePage:
+    page.set_default_navigation_timeout(5000)
+    page.set_default_timeout(10000)
+    page.on("response", log_failed_response)
+    home = HomePage(page, ui_settings.base_url)
+    home.open()
+    logger.info("Verify page title")
+    expect(page).to_have_title("Restful-booker-platform demo", timeout=5000)
+
+    return home
+
+
+def log_failed_response(response) -> None:
+    if response.status >= 400:
+        try:
+            body = response.text()
+        except Exception:
+            body = "<unavailable>"
+        logger.error("HTTP %s on %s -> %s", response.status, response.url, body)
 
 
 @pytest.mark.e2e
 class TestWebUI:
     """Web UI tests."""
 
-    @staticmethod
-    def format_datepicker_label(target_date: date) -> str:
-        # Matches "Choose Monday, 21 December" across both Windows and Linux
-        return f"Choose {target_date:%A}, {target_date.day} {target_date:%B}"
+    def test_reservation(self, page: Page, home_page):
+        guest = make_guest()
 
-    # @pytest.mark.browser_context_args(ignore_https_errors=True)
-    def test_page(self, page: Page):
-        url = "https://automationintesting.online/"
+        checkin, checkout = make_stay_dates()
+        home_page.check_availability(checkin, checkout)
+        home_page.select_room()
 
-        checkin = date.today() + timedelta(days=5)
-        checkout = checkin + timedelta(days=2)
+        reservation = ReservationPage(page)
+        reservation.reserve(guest)
 
-        page.set_default_navigation_timeout(5000)
-        page.set_default_timeout(10000)
+        expect(reservation.confirmed_heading).to_be_visible()
+        reservation.return_home()
 
-        page.goto(url, wait_until="load", timeout=5000)
+        expect(page).to_have_url(home_page.base_url)
+        expect(home_page.check_availability_btn).to_be_visible()
 
-        logger.info("Verify page title")
-        expect(page).to_have_title("Restful-booker-platform demo", timeout=5000)
+    def test_make_inquire(self, page: Page, home_page):
+        inquiry = make_inquiry()
 
-        # Select Check-In and Check-Out dates via calendar gridcells
-        date_inputs = page.locator(".react-datepicker__input-container input")
-        date_inputs.nth(0).click()
-        page.get_by_role("gridcell", name=self.format_datepicker_label(checkin)).click()
+        home_page.make_inquiry(inquiry)
+        expect(home_page.inquiry_sent_heading).to_be_visible()
+        home_page.open_admin()
 
-        date_inputs.nth(1).click()
-        page.get_by_role("gridcell", name=self.format_datepicker_label(checkout)).click()
+        admin = AdminPage(page)
+        admin.login(ui_settings.username, ui_settings.password)
+        admin.open_messages_list()
 
-        page.get_by_role("button", name="Check Availability").click()
+        message_row = admin.row_for_subject(inquiry.subject)
+        expect(message_row).to_be_visible()
 
-        # Pick the first available room and proceed to reservation form
-        book_now_link = page.get_by_role("link", name="Book now").nth(1)
-        expect(book_now_link).to_be_visible()
-        book_now_link.click()
+        admin.open_message(inquiry.subject)
+        expect(admin.message_modal).to_contain_text(inquiry.name)
+        expect(admin.message_modal).to_contain_text(inquiry.email)
+        expect(admin.message_modal).to_contain_text(inquiry.phone)
+        expect(admin.message_modal).to_contain_text(inquiry.description)
 
-        page.get_by_role("button", name="Reserve Now").click()
-
-        firstname, lastname, email, phone = create_inquiry_data()
-        # Fill guest details (no need to click or Tab before .fill())
-        page.get_by_role("textbox", name="Firstname").fill(firstname)
-        page.get_by_role("textbox", name="Lastname").fill(lastname)
-        page.get_by_role("textbox", name="Email").fill(email)
-        page.get_by_role("textbox", name="Phone").fill(phone)
-
-        page.get_by_role("button", name="Reserve Now").click()
-
-        # Assert confirmation before returning home
-        expect(page.get_by_role("heading", name="Booking Confirmed")).to_be_visible()
-        page.get_by_role("link", name="Return home").click()
-
-        expect(page).to_have_url(url)
-        expect(page.get_by_role("button", name="Check Availability")).to_be_visible()
+        admin.close_modal()
+        expect(admin.message_modal).to_be_hidden()
+        admin.delete_message(inquiry.subject)
+        expect(message_row).to_have_count(0)
